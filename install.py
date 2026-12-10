@@ -4,9 +4,8 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
+import re
 import stat
-import subprocess
 import sys
 import tempfile
 import tomllib
@@ -86,24 +85,70 @@ def install_skills(root):
         print(f"  Installed {target}")
 
 
+def update_codex_table(original, assignments, newline):
+    """Replace only the launch fields in a standalone Codex server table."""
+    lines = original.splitlines(keepends=True)
+    header = re.compile(r'''\s*\[\s*mcp_servers\s*\.\s*(?:obsidian-notes|"obsidian-notes"|'obsidian-notes')\s*\]\s*(?:#.*)?''')
+    start = next((index + 1 for index, line in enumerate(lines) if header.fullmatch(line.rstrip())), None)
+    if start is None:
+        return original
+    end = next((index for index in range(start, len(lines)) if lines[index].lstrip().startswith("[")), len(lines))
+    for key, assignment in assignments.items():
+        for index in range(start, end):
+            if not re.match(rf"\s*{key}\s*=", lines[index]):
+                continue
+            for stop in range(index + 1, end + 1):
+                try:
+                    tomllib.loads("".join(lines[index:stop]))
+                except tomllib.TOMLDecodeError:
+                    continue
+                lines[index:stop] = [assignment + newline]
+                end -= stop - index - 1
+                break
+            break
+    return "".join(lines)
+
+
 def install_codex(home, entry):
-    executable = shutil.which("codex")
-    if not executable:
-        raise ValueError("The Codex CLI was not found on PATH. Add this block to your Codex config.toml:\n"
-                         f"[mcp_servers.{NAME}]\ncommand = {json.dumps(entry['command'], ensure_ascii=False)}\n"
-                         f"args = {json.dumps(entry['args'], ensure_ascii=False)}")
-    config = path_setting("CODEX_HOME", home / ".codex") / "config.toml"
-    # Use Codex to write TOML so unrelated settings are preserved.
-    if config.is_file():
-        with config.open("rb") as settings:
-            previous = tomllib.load(settings).get("mcp_servers", {}).get(NAME)
-        if previous is not None and previous.get("args", [])[:1] != entry["args"][:1]:
-            raise ValueError(f"{config} already has a different {NAME} server. Rename or remove that entry first.")
-        if previous and all(previous.get(key) == entry[key] for key in ("command", "args")):
+    config = (path_setting("CODEX_HOME", home / ".codex") / "config.toml").resolve()
+    try:
+        original = config.read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        original = ""
+    settings = tomllib.loads(original)
+    servers = settings.setdefault("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise ValueError(f"{config} must use a TOML table for mcp_servers.")
+    previous = servers.get(NAME)
+    assignments = {key: f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in entry.items()}
+    newline = "\r\n" if "\r\n" in original else "\n"
+    if previous is None:
+        block = newline.join((f"[mcp_servers.{NAME}]", *assignments.values())) + newline
+        separator = ""
+        if original:
+            separator = newline if original.endswith(newline) else newline * 2
+        updated = original + separator + block
+        servers[NAME] = entry
+    else:
+        old_args = previous.get("args") if isinstance(previous, dict) else None
+        if not isinstance(old_args, list) or old_args[:1] != entry["args"][:1]:
+            raise ValueError(f"{config} already has a different {NAME} server. Update it in desktop Settings > MCP servers.")
+        if all(previous.get(key) == value for key, value in entry.items()):
             print(f"  Server already configured in {config}")
             return
-    config.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([executable, "mcp", "add", NAME, "--", entry["command"], *entry["args"]], check=True)
+        updated = update_codex_table(original, assignments, newline)
+        servers[NAME] = {**previous, **entry}
+
+    # Verify the candidate changes only the intended server before saving it.
+    try:
+        matches = tomllib.loads(updated) == settings
+    except tomllib.TOMLDecodeError:
+        matches = False
+    if not matches:
+        raise ValueError(f"Could not safely update {config}. Add {NAME} in desktop Settings > MCP servers using STDIO.\n"
+                         + "\n".join(assignments.values()))
+    atomic_write(config, updated.encode("utf-8"))
+    print(f"  Configured {config}")
 
 
 def install_client(client, vault):
@@ -173,7 +218,7 @@ def main():
         print(f"Setting up {client}", flush=True)
         try:
             install_client(client, vault)
-        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        except (OSError, ValueError) as error:
             print(f"  {error}", file=sys.stderr)
             failed = True
     print("Restart the configured clients or start a new local session to load the server and skills.")

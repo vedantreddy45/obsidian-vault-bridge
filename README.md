@@ -19,7 +19,7 @@ python3 install.py --new-vault "/path/to/New Vault" --client codex --client gemi
 
 | `--client` | Local client | Setup and verification |
 | --- | --- | --- |
-| `codex` | Codex CLI and local Codex sessions | Uses `codex mcp add` and installs both skills. If the CLI is unavailable, setup prints the TOML entry for `config.toml`. Run `codex mcp list` to check registration. |
+| `codex` | ChatGPT desktop app in local Codex mode, Codex CLI, and Codex IDE extension | Setup writes the shared Codex config and installs both skills. The Codex CLI is optional. In the desktop app, restart and check **Settings → MCP servers** for `obsidian-notes`. |
 | `claude` | Claude Desktop | Writes the local MCP configuration. Restart Claude Desktop and check **Connectors**. For the skills, import the two ZIPs in `claude-skills/` under **Customize → Skills**, if custom skill imports are available on your account. |
 | `claude-code` | Claude Code | Installs the user MCP entry and both skills. Check `/mcp` in a local session. |
 | `gemini` | Gemini CLI | Installs the user MCP entry and both skills. Check `/mcp` and `/skills list` from a trusted local project. |
