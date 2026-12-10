@@ -14,9 +14,11 @@ import tomllib
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "obsidian-notes"
-LOCAL_CLIENTS = ("codex", "claude", "claude-code", "gemini", "copilot")
+LOCAL_CLIENTS = ("codex", "claude", "claude-code", "gemini", "copilot", "opencode")
 CLASSIC = "chatgpt-classic"
 CLIENTS = (*LOCAL_CLIENTS, CLASSIC)
+JSONC_COMMENTS = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/', re.DOTALL)
+JSONC_COMMAS = re.compile(r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])')
 
 
 def path_setting(variable, fallback):
@@ -154,6 +156,102 @@ def install_codex(home, entry):
     print(f"  Configured {config}")
 
 
+def plain_json(source):
+    # Keep character offsets aligned with the original file for a targeted edit.
+    def mask(match):
+        token = match[0]
+        return token if token.startswith('"') else re.sub(r"[^\r\n]", " ", token)
+
+    return JSONC_COMMAS.sub(mask, JSONC_COMMENTS.sub(mask, source))
+
+
+def json_members(source, start):
+    decoder = json.JSONDecoder()
+    cursor = start + 1
+    while (cursor := skip_json_space(source, cursor)) < len(source) and source[cursor] != "}":
+        key, cursor = decoder.raw_decode(source, cursor)
+        value_start = skip_json_space(source, skip_json_space(source, cursor) + 1)
+        _, cursor = decoder.raw_decode(source, value_start)
+        yield key, (value_start, cursor)
+        cursor = skip_json_space(source, cursor)
+        if source[cursor] != ",":
+            break
+        cursor += 1
+
+
+def skip_json_space(source, start):
+    while start < len(source) and source[start] in " \t\r\n":
+        start += 1
+    return start
+
+
+def add_json_member(original, start, depth, key, value, *, has_members):
+    newline = "\r\n" if "\r\n" in original else "\n"
+    label = f"{json.dumps(key)}: {json.dumps(value, indent=2, ensure_ascii=False)}"
+    indent = "  " * (depth + 1)
+    member = newline.join(indent + line for line in label.split("\n"))
+    suffix = "," if has_members else ""
+    remainder = original[start + 1:]
+    if not remainder.startswith(("\r", "\n")):
+        suffix += newline + "  " * depth
+    return original[:start + 1] + newline + member + suffix + remainder
+
+
+def install_opencode(home, entry):
+    root = path_setting("XDG_CONFIG_HOME", home / ".config") / "opencode"
+    commented = root / "opencode.jsonc"
+    config = path_setting("OPENCODE_CONFIG", commented if commented.is_file() else root / "opencode.json").resolve()
+    try:
+        original = config.read_bytes().decode("utf-8-sig")
+    except FileNotFoundError:
+        original = "{}\n"
+    source = plain_json(original)
+    try:
+        settings = json.loads(source)
+    except ValueError as error:
+        raise ValueError(f"Could not read {config} as JSON or JSONC: {error}") from None
+    if not isinstance(settings, dict) or not isinstance(settings.get("mcp", {}), dict):
+        raise ValueError(f"{config} must contain an object with an optional mcp object.")
+
+    server = {"type": "local", "command": [entry["command"], *entry["args"]]}
+    root_start = skip_json_space(source, 0)
+    if "mcp" not in settings:
+        updated = add_json_member(original, root_start, 0, "mcp", {NAME: server}, has_members=bool(settings))
+        settings["mcp"] = {NAME: server}
+    else:
+        mcp = settings["mcp"]
+        mcp_start, _ = dict(json_members(source, root_start))["mcp"]
+        servers, start, depth = mcp, mcp_start, 1
+        # V2 reads V1 entries too. Match the user's existing V2 server table when present.
+        if "servers" in mcp:
+            servers = mcp["servers"]
+            if not isinstance(servers, dict) or NAME in mcp:
+                raise ValueError(f"Check mcp and mcp.servers in {config} before installing {NAME}.")
+            start, _ = dict(json_members(source, mcp_start))["servers"]
+            depth = 2
+        previous = servers.get(NAME)
+        if NAME not in servers:
+            updated = add_json_member(original, start, depth, NAME, server, has_members=bool(servers))
+            servers[NAME] = server
+        else:
+            old_command = previous.get("command") if isinstance(previous, dict) else None
+            if not isinstance(old_command, list) or old_command[1:2] != entry["args"][:1]:
+                raise ValueError(f"{config} already has a different {NAME} server. Rename or remove that entry first.")
+            if old_command == server["command"]:
+                print(f"  Server already configured in {config}")
+                return root
+            server_start, _ = dict(json_members(source, start))[NAME]
+            value_start, value_end = dict(json_members(source, server_start))["command"]
+            updated = original[:value_start] + json.dumps(server["command"], ensure_ascii=False) + original[value_end:]
+            previous["command"] = server["command"]
+
+    if json.loads(plain_json(updated)) != settings:
+        raise ValueError(f"Could not safely add {NAME} to {config}.")
+    atomic_write(config, updated.encode("utf-8"))
+    print(f"  Configured {config}")
+    return root
+
+
 def install_client(client, vault):
     home = Path.home()
     entry = {"command": sys.executable, "args": [str(PACKAGE / "server.py"), str(vault)]}
@@ -175,6 +273,9 @@ def install_client(client, vault):
     elif client == "copilot":
         root = path_setting("COPILOT_HOME", home / ".copilot")
         install_json(root / "mcp-config.json", {**entry, "type": "stdio", "tools": ["*"]})
+        install_skills(root / "skills")
+    elif client == "opencode":
+        root = install_opencode(home, entry)
         install_skills(root / "skills")
 
 
@@ -216,7 +317,7 @@ def main():
         if selected is None:
             print("Codex desktop, CLI, and IDE (local): codex")
             print("ChatGPT Classic (private plugin): chatgpt-classic")
-            print("Other local clients: claude, claude-code, gemini, copilot")
+            print(f"Other local clients: {', '.join(LOCAL_CLIENTS[1:])}")
             prompt = "Clients, separated by spaces [all local clients]: "
             selected = input(prompt).lower().split() or ["all"]
         if not set(selected) <= {*CLIENTS, "all"}:

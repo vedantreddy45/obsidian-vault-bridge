@@ -49,8 +49,19 @@ The installer prints the connection details. You finish the tunnel and plugin se
 | `claude-code` | Claude Code | Installs the user MCP entry and both skills. Check `/mcp` in a local session. |
 | `gemini` | Gemini CLI | Installs the user MCP entry and both skills. Check `/mcp` and `/skills list` from a trusted local project. |
 | `copilot` | GitHub Copilot CLI and the Copilot harness in VS Code | Installs the Copilot user MCP entry and both skills. Check `/mcp` in the CLI or the Copilot harness in VS Code. |
+| `opencode` | OpenCode desktop and terminal | Installs the local MCP server and both writing skills. See [OpenCode setup](#opencode-desktop-and-terminal). |
 
-`--client all` configures the five local entries, including Codex and both Claude apps. Select `chatgpt-classic` explicitly for regular Chat. Setup preserves unrelated settings in existing config files. If it reports a malformed JSON file, add the printed MCP entry manually once the file is valid. The server name is `obsidian-notes`.
+`--client all` configures the local clients in the table and Codex. Select `chatgpt-classic` explicitly for regular Chat. Setup preserves unrelated settings in existing config files. The server name is `obsidian-notes`.
+
+## OpenCode desktop and terminal
+
+Choose `opencode` in the installer, or run the command below. The installer writes your global OpenCode configuration and installs both writing skills. It supports both OpenCode V1 and V2 and preserves comments in `opencode.jsonc`. [OpenCode config and MCP docs](https://opencode.ai/docs/mcp-servers/) · [V1 compatibility](https://opencode.ai/docs/migrate-v1/)
+
+```sh
+python3 install.py --vault "/path/to/Existing Vault" --client opencode
+```
+
+Restart OpenCode and open a local project session. Check that `obsidian-notes` is connected in the desktop app's Extensions menu or by running `opencode mcp list` from the same project folder. Then try the sample prompt below. [OpenCode skills](https://opencode.ai/docs/skills/)
 
 ## Try it
 
