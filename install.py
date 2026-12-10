@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import stat
 import sys
 import tempfile
@@ -15,8 +14,7 @@ import tomllib
 PACKAGE = Path(__file__).resolve().parent
 NAME = "obsidian-notes"
 LOCAL_CLIENTS = ("codex", "claude", "claude-code", "gemini", "copilot", "opencode")
-CLASSIC = "chatgpt-classic"
-CLIENTS = (*LOCAL_CLIENTS, CLASSIC)
+CLIENTS = (*LOCAL_CLIENTS, "chatgpt-desktop")
 JSONC_COMMENTS = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/', re.DOTALL)
 JSONC_COMMAS = re.compile(r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])')
 
@@ -279,26 +277,14 @@ def install_client(client, vault):
         install_skills(root / "skills")
 
 
-def show_classic_setup(vault):
-    command = shlex.join((sys.executable, str(PACKAGE / "server.py"), str(vault)))
-    print("\nChatGPT Classic (regular Chat)")
-    print("  This path uses a private custom plugin and an OpenAI Secure MCP Tunnel.")
-    print("  Set up the tunnel and runtime key: https://developers.openai.com/api/docs/guides/secure-mcp-tunnels")
-    print("  When initializing tunnel-client, pass this entire value to --mcp-command:")
-    print(f"    {command}")
-    print("  With the tunnel running, open ChatGPT on the web and go to Plugins → Add custom MCP server.")
-    print("  Choose Tunnel, select your tunnel, and install the resulting private plugin.")
-    print("  Classic setup is pending until you connect the tunnel and install the plugin.")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     vault_options = parser.add_mutually_exclusive_group()
     vault_options.add_argument("--vault", type=Path, help="Existing vault or a folder inside it.")
     vault_options.add_argument("--new-vault", type=Path, help="Create a new vault folder here.")
     parser.add_argument("--client", action="append", choices=(*CLIENTS, "all"),
-                        help="Repeat to select multiple clients. 'all' configures local clients only. "
-                             "'chatgpt-classic' prints the separate private plugin setup.")
+                        help="Repeat to select multiple clients or use all. "
+                             "'chatgpt-desktop' and 'codex' configure the same local Codex server.")
     args = parser.parse_args()
 
     try:
@@ -315,8 +301,8 @@ def main():
             vault = Path(location)
         selected = args.client
         if selected is None:
-            print("Codex desktop, CLI, and IDE (local): codex")
-            print("ChatGPT Classic (private plugin): chatgpt-classic")
+            print("ChatGPT desktop app in Codex mode: chatgpt-desktop")
+            print("Codex desktop, CLI, and IDE (same setup): codex")
             print(f"Other local clients: {', '.join(LOCAL_CLIENTS[1:])}")
             prompt = "Clients, separated by spaces [all local clients]: "
             selected = input(prompt).lower().split() or ["all"]
@@ -332,6 +318,8 @@ def main():
         parser.exit(1, f"Setup: {error or 'Supply a vault and clients, or run setup interactively.'}\n")
 
     failed = False
+    if "chatgpt-desktop" in selected:
+        selected.append("codex")
     local_selected = [client for client in LOCAL_CLIENTS if client in selected or "all" in selected]
     for client in local_selected:
         print(f"Setting up {client}", flush=True)
@@ -342,8 +330,8 @@ def main():
             failed = True
     if local_selected:
         print("Restart the configured clients or start a new local session to load the server and skills.")
-    if CLASSIC in selected:
-        show_classic_setup(vault)
+    if "codex" in local_selected:
+        print("For ChatGPT desktop, reopen the installed app, switch to Codex, and type /mcp in a local chat.")
     return int(failed)
 
 
