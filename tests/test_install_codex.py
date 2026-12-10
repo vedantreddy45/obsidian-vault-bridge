@@ -25,15 +25,14 @@ class DesktopInstallTest(unittest.TestCase):
                                "--vault", str(vault or self.vault)],
                               env=self.env, capture_output=True, text=True)
 
-    def test_interactive_setup_lists_one_codex_option(self):
+    def test_desktop_and_cli_choices_share_one_setup(self):
         result = subprocess.run([sys.executable, str(INSTALLER), "--vault", str(self.vault)],
-                                env=self.env, input="codex\n", capture_output=True, text=True)
+                                env=self.env, input="chatgpt-desktop codex-desktop codex-cli\n",
+                                capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.count("Setting up codex"), 1)
-        self.assertIn("ChatGPT desktop in Codex mode, Codex desktop, CLI, and IDE", result.stdout)
-        self.assertNotIn("chatgpt-classic", result.stdout)
-        self.assertNotIn("chatgpt-desktop", result.stdout)
-        self.assertIn("switch to Codex", result.stdout)
+        self.assertEqual(result.stdout.count("Setting up "), 1)
+        self.assertIn("Apps: chatgpt-desktop, codex-desktop, codex-cli,", result.stdout)
+        self.assertIn("opencode-desktop, opencode-cli, other", result.stdout)
         settings = tomllib.loads(self.config.read_text(encoding="utf-8"))
         self.assertEqual(list(settings["mcp_servers"]), ["obsidian-notes"])
 

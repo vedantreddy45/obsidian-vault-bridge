@@ -15,9 +15,17 @@
 
 ## Supported AI apps
 
-- Codex Desktop, CLI, and IDE extension (`codex`)
-- Claude Desktop (`claude`)
-- Claude Code (`claude-code`)
-- Gemini CLI (`gemini`)
-- GitHub Copilot CLI and VS Code (`copilot`)
-- OpenCode desktop and terminal (`opencode`)
+- ChatGPT Desktop in Codex mode (`chatgpt-desktop`)
+- Codex Desktop (`codex-desktop`)
+- Codex CLI (`codex-cli`)
+- Codex IDE extension (`codex-ide-extension`)
+- Claude Desktop (`claude-desktop`)
+- Claude Code CLI (`claude-cli`)
+- Gemini CLI (`gemini-cli`)
+- GitHub Copilot CLI (`copilot-cli`)
+- GitHub Copilot in VS Code (`copilot-vscode`)
+- OpenCode Desktop (`opencode-desktop`)
+- OpenCode CLI (`opencode-cli`)
+- Grok CLI (choose `other`, then enter `grok`)
+
+For another local app, choose `other` and enter its command name. Setup looks for a compatible MCP file. To supply the path yourself, add `--client other --other-config "/path/to/mcp.json"` to the setup command.

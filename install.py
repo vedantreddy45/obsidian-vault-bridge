@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -13,7 +14,20 @@ import tomllib
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "obsidian-notes"
-CLIENTS = ("codex", "claude", "claude-code", "gemini", "copilot", "opencode")
+CLIENTS = {
+    "chatgpt-desktop": "codex",
+    "codex-desktop": "codex",
+    "codex-cli": "codex",
+    "codex-ide-extension": "codex",
+    "claude-desktop": "claude",
+    "claude-cli": "claude-code",
+    "gemini-cli": "gemini",
+    "copilot-cli": "copilot",
+    "copilot-vscode": "copilot",
+    "opencode-desktop": "opencode",
+    "opencode-cli": "opencode",
+}
+CLIENT_CHOICES = tuple(dict.fromkeys((*CLIENTS, *CLIENTS.values(), "other", "all")))
 JSONC_COMMENTS = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/', re.DOTALL)
 JSONC_COMMAS = re.compile(r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])')
 PYTHON_COMMAND = re.compile(r"python(?:\d+(?:\.\d+)*)?w?(?:\.exe)?", re.IGNORECASE)
@@ -116,8 +130,8 @@ def install_skills(root):
         print(f"  Installed {target}")
 
 
-def update_codex_table(original, assignments, newline):
-    """Replace only the launch fields in a standalone Codex server table."""
+def update_toml_table(original, assignments, newline):
+    """Replace only the launch fields in a standalone server table."""
     lines = original.splitlines(keepends=True)
     header = re.compile(r'''\s*\[\s*mcp_servers\s*\.\s*(?:obsidian-notes|"obsidian-notes"|'obsidian-notes')\s*\]\s*(?:#.*)?''')
     start = next((index + 1 for index, line in enumerate(lines) if header.fullmatch(line.rstrip())), None)
@@ -140,8 +154,8 @@ def update_codex_table(original, assignments, newline):
     return "".join(lines)
 
 
-def install_codex(home, entry):
-    config = (path_setting("CODEX_HOME", home / ".codex") / "config.toml").resolve()
+def install_toml(config, entry):
+    config = config.resolve()
     try:
         original = config.read_bytes().decode("utf-8")
     except FileNotFoundError:
@@ -162,11 +176,11 @@ def install_codex(home, entry):
         servers[NAME] = entry
     else:
         if not isinstance(previous, dict) or not is_package_launch(previous.get("command"), previous.get("args"), entry):
-            raise ValueError(f"{config} already has a different {NAME} server. Update it in desktop Settings > MCP servers.")
+            raise ValueError(f"{config} already has a different {NAME} server. Rename or remove that entry first.")
         if all(previous.get(key) == value for key, value in entry.items()):
             print(f"  Server already configured in {config}")
             return
-        updated = update_codex_table(original, assignments, newline)
+        updated = update_toml_table(original, assignments, newline)
         servers[NAME] = {**previous, **entry}
 
     # Verify the candidate changes only the intended server before saving it.
@@ -175,7 +189,7 @@ def install_codex(home, entry):
     except tomllib.TOMLDecodeError:
         matches = False
     if not matches:
-        raise ValueError(f"Could not safely update {config}. Add {NAME} in desktop Settings > MCP servers using STDIO.\n"
+        raise ValueError(f"Could not safely update {config}. Add {NAME} in your app's MCP settings using STDIO.\n"
                          + "\n".join(assignments.values()))
     atomic_write(config, updated.encode("utf-8"))
     print(f"  Configured {config}")
@@ -279,12 +293,64 @@ def install_opencode(home, entry):
     return root
 
 
-def install_client(client, vault):
+def existing_mcp_format(config):
+    if not config.is_file():
+        return None
+    try:
+        if config.suffix == ".toml":
+            settings = tomllib.loads(config.read_text(encoding="utf-8"))
+            return "toml" if isinstance(settings.get("mcp_servers"), dict) else None
+        if config.suffix == ".json":
+            settings = json.loads(config.read_text(encoding="utf-8-sig"))
+            if isinstance(settings, dict) and isinstance(settings.get("mcpServers"), dict):
+                return "json"
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def install_other(home, app, config, entry):
+    if app in {"grok", "grok-cli", "grok-build", "grok-build-cli"} and config is None:
+        root = path_setting("GROK_HOME", home / ".grok")
+        if not root.is_dir() and not shutil.which("grok"):
+            raise ValueError("Grok CLI was not found. Install Grok Build or supply its config with --other-config.")
+        install_toml(root / "config.toml", entry)
+        install_skills(root / "skills")
+        return
+
+    if config is None:
+        bases = [path_setting("XDG_CONFIG_HOME", home / ".config"), home / "Library" / "Application Support"]
+        if os.environ.get("APPDATA"):
+            bases.append(Path(os.environ["APPDATA"]))
+        folders = [home / f".{app}", *(base / app for base in bases)]
+        candidates = dict.fromkeys((folder / name).resolve() for folder in folders
+                                  for name in ("mcp.json", ".mcp.json", "mcp-config.json", "settings.json",
+                                               "config.json", "config.toml"))
+        matches = [path for path in candidates if existing_mcp_format(path)]
+        if len(matches) != 1:
+            if matches:
+                raise ValueError("Found several MCP files. Rerun with --other-config and choose one:\n"
+                                 + "\n".join(str(path) for path in matches))
+            status = "Found the command on PATH, but" if shutil.which(app) else "Searched local app folders, but"
+            raise ValueError(f"{status} no supported MCP file was found for {app}. "
+                             "Use --other-config with the path to the app's existing MCP file.")
+        config = matches[0]
+
+    config_format = existing_mcp_format(config)
+    if config_format == "json":
+        install_json(config, entry)
+    elif config_format == "toml":
+        install_toml(config, entry)
+    else:
+        raise ValueError(f"{config} needs an existing JSON mcpServers object or TOML mcp_servers table.")
+
+
+def install_client(client, vault, *, other_app=None, other_config=None):
     home = Path.home()
     entry = {"command": sys.executable, "args": [str(PACKAGE / "server.py"), str(vault)]}
     if client == "codex":
         install_skills(home / ".agents" / "skills")
-        install_codex(home, entry)
+        install_toml(path_setting("CODEX_HOME", home / ".codex") / "config.toml", entry)
     elif client == "claude":
         install_json(claude_desktop_config(home), entry)
         print("  Optional: Import the two ZIPs from claude-skills under Customize > Skills in Claude.")
@@ -304,6 +370,8 @@ def install_client(client, vault):
     elif client == "opencode":
         root = install_opencode(home, entry)
         install_skills(root / "skills")
+    elif client == "other":
+        install_other(home, other_app, other_config, entry)
 
 
 def main():
@@ -311,9 +379,10 @@ def main():
     vault_options = parser.add_mutually_exclusive_group()
     vault_options.add_argument("--vault", type=Path, help="Existing vault or a folder inside it.")
     vault_options.add_argument("--new-vault", type=Path, help="Create a new vault folder here.")
-    parser.add_argument("--client", action="append", choices=(*CLIENTS, "all"),
-                        help="Repeat to select multiple clients or use all. "
-                             "'codex' covers ChatGPT in Codex mode, Codex desktop, CLI, and IDE.")
+    parser.add_argument("--client", action="append", choices=CLIENT_CHOICES,
+                        help="Repeat to select multiple apps or use all for the listed integrations.")
+    parser.add_argument("--other-app", help="App or command name to find when using --client other.")
+    parser.add_argument("--other-config", type=Path, help="Existing MCP config file to use with --client other.")
     args = parser.parse_args()
 
     try:
@@ -330,12 +399,21 @@ def main():
             vault = Path(location)
         selected = args.client
         if selected is None:
-            print("codex — ChatGPT desktop in Codex mode, Codex desktop, CLI, and IDE")
-            print(f"Other local clients: {', '.join(CLIENTS[1:])}")
-            prompt = "Clients, separated by spaces [all local clients]: "
+            print(f"Apps: {', '.join((*CLIENTS, 'other'))}")
+            prompt = "Enter app names separated by spaces [all listed apps]: "
             selected = input(prompt).lower().split() or ["all"]
-        if not set(selected) <= {*CLIENTS, "all"}:
-            raise ValueError(f"Choose from {', '.join(CLIENTS)}, or all.")
+        if not set(selected) <= set(CLIENT_CHOICES):
+            raise ValueError(f"Choose from {', '.join((*CLIENTS, 'other', 'all'))}.")
+        other_app = None
+        other_config = args.other_config.expanduser().resolve() if args.other_config else None
+        if "other" in selected:
+            if args.other_app or other_config is None:
+                name = args.other_app or input("App or command name: ")
+                other_app = re.sub(r"[\s_]+", "-", name.strip().lower())
+                if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", other_app):
+                    raise ValueError("Enter the app or command name using letters, numbers, spaces, or hyphens.")
+        elif args.other_app or other_config:
+            raise ValueError("Use --client other with --other-app or --other-config.")
         vault = vault.expanduser().resolve()
         if create:
             vault.mkdir(parents=True, exist_ok=False)
@@ -346,18 +424,19 @@ def main():
         parser.exit(1, f"Setup: {error or 'Supply a vault and clients, or run setup interactively.'}\n")
 
     failed = False
-    local_selected = [client for client in CLIENTS if client in selected or "all" in selected]
-    for client in local_selected:
-        print(f"Setting up {client}", flush=True)
+    targets = {}
+    choices = (*CLIENTS, *selected) if "all" in selected else selected
+    for choice in choices:
+        if choice != "all":
+            targets.setdefault(CLIENTS.get(choice, choice), choice)
+    for client, choice in targets.items():
+        print(f"Setting up {choice}", flush=True)
         try:
-            install_client(client, vault)
+            install_client(client, vault, other_app=other_app, other_config=other_config)
         except (OSError, ValueError) as error:
             print(f"  {error}", file=sys.stderr)
             failed = True
-    if local_selected:
-        print("Restart the configured clients or start a new local session to load the server and skills.")
-    if "codex" in local_selected:
-        print("For ChatGPT desktop, reopen the installed app, switch to Codex, and type /mcp in a local chat.")
+    print("Restart the configured apps or start a new local session.")
     return int(failed)
 
 
