@@ -15,7 +15,7 @@ python3 install.py --new-vault "/path/to/New Vault" --client codex --client gemi
 
 - To use an existing vault, select its root or a specific subfolder you want the AI to access.
 - To create a new vault, choose a new folder. In Obsidian, open the vault switcher, choose **Open folder as vault**, and select that folder. If you need to rerun setup for it, choose the existing vault option.
-- If you move the extracted package, run setup again. Each client uses the absolute script path in its configuration. Remove the old `obsidian-notes` entry first if setup reports a name conflict.
+- If you extract the package somewhere else, run setup from the new folder, choose your vault, and select the same clients. Setup automatically updates their existing `obsidian-notes` entries to the new path, even if the previous extraction was deleted. If you separately configured a different server with the same name, rename that entry first.
 
 ## ChatGPT desktop and Codex
 

@@ -16,6 +16,8 @@ NAME = "obsidian-notes"
 CLIENTS = ("codex", "claude", "claude-code", "gemini", "copilot", "opencode")
 JSONC_COMMENTS = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/', re.DOTALL)
 JSONC_COMMAS = re.compile(r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])')
+PYTHON_COMMAND = re.compile(r"python(?:\d+(?:\.\d+)*)?w?(?:\.exe)?", re.IGNORECASE)
+SERVER_IDENTITY = re.compile(rb'"serverInfo"\s*:\s*\{\s*"name"\s*:\s*"obsidian-notes"')
 
 
 def path_setting(variable, fallback):
@@ -45,6 +47,34 @@ def atomic_write(path, data):
         temporary.unlink(missing_ok=True)
 
 
+def is_package_launch(command, args, entry):
+    if not isinstance(args, list) or not args or not all(isinstance(arg, str) for arg in args):
+        return False
+    script = Path(args[0])
+    if script == Path(entry["args"][0]):
+        return True
+    # Earlier installers saved an absolute Python command, script path, and vault path.
+    if (len(args) != 2 or not script.is_absolute() or script.name != "server.py"
+            or not Path(args[1]).is_absolute() or not isinstance(command, str)
+            or not Path(command).is_absolute()):
+        return False
+    if command != entry["command"] and not PYTHON_COMMAND.fullmatch(Path(command).name):
+        return False
+    try:
+        info = script.stat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    try:
+        with script.open("rb") as server:
+            return bool(SERVER_IDENTITY.search(server.read(64 * 1024)))
+    except OSError:
+        return False
+
+
 def install_json(path, entry):
     path = path.resolve()
     try:
@@ -61,14 +91,13 @@ def install_json(path, entry):
         raise ValueError(f"{path} must contain a JSON object with an mcpServers object.")
     servers = settings["mcpServers"]
     previous = servers.get(NAME)
-    if previous == entry:
-        print(f"  Server already configured in {path}")
-        return
     if NAME in servers:
-        old_args = previous.get("args") if isinstance(previous, dict) else None
-        if not isinstance(old_args, list) or old_args[:1] != entry["args"][:1]:
+        if not isinstance(previous, dict) or not is_package_launch(previous.get("command"), previous.get("args"), entry):
             raise ValueError(f"{path} already has a different {NAME} server. Rename or remove that entry first.")
-        entry = {**previous, **entry}
+        entry = {**entry, **previous, "command": entry["command"], "args": entry["args"]}
+        if previous == entry:
+            print(f"  Server already configured in {path}")
+            return
     servers[NAME] = entry
     data = (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     atomic_write(path, data)
@@ -132,8 +161,7 @@ def install_codex(home, entry):
         updated = original + separator + block
         servers[NAME] = entry
     else:
-        old_args = previous.get("args") if isinstance(previous, dict) else None
-        if not isinstance(old_args, list) or old_args[:1] != entry["args"][:1]:
+        if not isinstance(previous, dict) or not is_package_launch(previous.get("command"), previous.get("args"), entry):
             raise ValueError(f"{config} already has a different {NAME} server. Update it in desktop Settings > MCP servers.")
         if all(previous.get(key) == value for key, value in entry.items()):
             print(f"  Server already configured in {config}")
@@ -232,7 +260,9 @@ def install_opencode(home, entry):
             servers[NAME] = server
         else:
             old_command = previous.get("command") if isinstance(previous, dict) else None
-            if not isinstance(old_command, list) or old_command[1:2] != entry["args"][:1]:
+            if (not isinstance(old_command, list) or not old_command
+                    or previous.get("type") != "local"
+                    or not is_package_launch(old_command[0], old_command[1:], entry)):
                 raise ValueError(f"{config} already has a different {NAME} server. Rename or remove that entry first.")
             if old_command == server["command"]:
                 print(f"  Server already configured in {config}")
