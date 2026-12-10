@@ -1,4 +1,4 @@
-"""Build the downloadable Obsidian MCP ZIP, including Claude skill imports."""
+"""Build the Obsidian Vault Bridge ZIP, including Claude skill imports."""
 
 from io import BytesIO
 from pathlib import Path
@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = "obsidian-notes-mcp"
+NAME = "obsidian-vault-bridge"
 
 
 def build():

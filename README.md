@@ -1,66 +1,48 @@
-# Obsidian Notes MCP
+# Obsidian Vault Bridge
 
-Connect a local AI client to Markdown notes in an Obsidian vault. Every client you configure with the same folder sees the same files. The package uses Python 3.11 or later and has no third-party Python dependencies.
+Ask your AI app to create folders, write Markdown notes, and edit notes in your Obsidian vault. Connect several apps to the same vault to work with the same notes from each one.
 
-## Choose a vault and an app
+## Get started
 
-Extract the ZIP to a folder you will keep. Open a terminal in that folder and run `python3 install.py` on macOS or Linux, or `py -3 install.py` on Windows. The installer asks which folder and clients to configure. Close those clients before setup so they can reload the settings when you reopen them.
+1. Install Python 3.11 or later if you need it.
+2. [Download the installer ZIP](https://github.com/vedantreddy45/obsidian-vault-bridge/blob/main/dist/obsidian-vault-bridge.zip) and extract it to a folder you’ll keep.
+3. Quit the AI app you want to connect. Open a terminal in the extracted folder and run the setup command for your computer.
 
-You can also specify your choices directly.
+   | Your computer | Setup command |
+   | --- | --- |
+   | macOS or Linux | `python3 install.py` |
+   | Windows | `py -3 install.py` |
 
-```sh
-python3 install.py --vault "/path/to/Existing Vault" --client all
-python3 install.py --new-vault "/path/to/New Vault" --client codex --client gemini
-```
+4. Choose a vault. For an **existing vault**, enter its folder path. You can choose a subfolder if that’s all you want the AI to access. For a **new vault**, enter a path for the installer to create, then open it in Obsidian with **Open folder as vault**.
+5. Enter the name of your app from the table below. You can enter several names separated by spaces. Reopen your app when setup finishes.
 
-- To use an existing vault, select its root or a specific subfolder you want the AI to access.
-- To create a new vault, choose a new folder. In Obsidian, open the vault switcher, choose **Open folder as vault**, and select that folder. If you need to rerun setup for it, choose the existing vault option.
-- If you extract the package somewhere else, run setup from the new folder, choose your vault, and select the same clients. Setup automatically updates their existing `obsidian-notes` entries to the new path, even if the previous extraction was deleted. If you separately configured a different server with the same name, rename that entry first.
+## Pick the app you use
 
-## ChatGPT desktop and Codex
-
-Choose `codex` once for the installed ChatGPT app in Codex mode, Codex desktop, the CLI, and the IDE extension. Setup writes the shared local configuration and installs both writing skills. The Codex CLI is optional. [Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp)
-
-```sh
-python3 install.py --vault "/path/to/Existing Vault" --client codex
-```
-
-In the desktop app, restart and look for `obsidian-notes` under **Settings → MCP servers**. Open a local Codex chat and type `/mcp` to confirm the connection. If you use the CLI, run `codex mcp list`.
-
-## Other local clients
-
-| `--client` | Local client | Setup and verification |
+| Your app | Enter in setup | Where to look for `obsidian-notes` |
 | --- | --- | --- |
-| `claude` | Claude Desktop | Writes the local MCP configuration. Restart Claude Desktop and check **Connectors**. For the skills, import the two ZIPs in `claude-skills/` under **Customize → Skills**, if custom skill imports are available on your account. |
-| `claude-code` | Claude Code | Installs the user MCP entry and both skills. Check `/mcp` in a local session. |
-| `gemini` | Gemini CLI | Installs the user MCP entry and both skills. Check `/mcp` and `/skills list` from a trusted local project. |
-| `copilot` | GitHub Copilot CLI and the Copilot harness in VS Code | Installs the Copilot user MCP entry and both skills. Check `/mcp` in the CLI or the Copilot harness in VS Code. |
-| `opencode` | OpenCode desktop and terminal | Installs the local MCP server and both writing skills. See [OpenCode setup](#opencode-desktop-and-terminal). |
+| Codex Desktop, ChatGPT desktop in **Codex** mode, Codex CLI, or the Codex IDE extension | `codex` | In a local Codex chat, type `/mcp`. In a terminal, run `codex mcp list` if you use the CLI. |
+| Claude Desktop | `claude` | Open **Connectors** in Claude Desktop. |
+| Claude Code | `claude-code` | Type `/mcp` in a local session. |
+| Gemini CLI | `gemini` | Type `/mcp` in a trusted local project. |
+| GitHub Copilot CLI or the Copilot harness in VS Code | `copilot` | Type `/mcp` in the CLI or check MCP servers in VS Code. |
+| OpenCode desktop or terminal | `opencode` | Open a local project. Check **Extensions** in the desktop app or run `opencode mcp list` from the project folder. |
 
-`--client all` configures the local clients in the table and Codex. Setup preserves unrelated settings in existing config files. The server name is `obsidian-notes`.
+If you use the installed ChatGPT app, switch to **Codex** before starting a local chat. [ChatGPT desktop MCP guide](https://learn.chatgpt.com/docs/extend/mcp)
 
-## OpenCode desktop and terminal
+## Write your first note
 
-Choose `opencode` in the installer, or run the command below. The installer writes your global OpenCode configuration and installs both writing skills. It supports both OpenCode V1 and V2 and preserves comments in `opencode.jsonc`. [OpenCode config and MCP docs](https://opencode.ai/docs/mcp-servers/) · [V1 compatibility](https://opencode.ai/docs/migrate-v1/)
+Try this in your AI app.
 
-```sh
-python3 install.py --vault "/path/to/Existing Vault" --client opencode
-```
+> Use the Obsidian tools to create a folder called `MCP Demo`, write a note called `First Note.md` inside it with a short checklist, then read it back to me.
 
-Restart OpenCode and open a local project session. Check that `obsidian-notes` is connected in the desktop app's Extensions menu or by running `opencode mcp list` from the same project folder. Then try the sample prompt below. [OpenCode skills](https://opencode.ai/docs/skills/)
+Open `MCP Demo/First Note.md` in Obsidian to see the result. To test edits, ask the AI to add one more item to the checklist.
 
-## Try it
+The package includes two optional skills. **`obsidian-write-note`** helps the AI follow your vault’s conventions when creating a note. **`obsidian-edit-note`** helps it preserve links and unrelated content when making an edit. In Claude Desktop, import the ZIP files from `claude-skills/` under **Customize → Skills** if your account supports custom skill imports.
 
-> Use the Obsidian notes tools to create a folder called `MCP Demo`, write `MCP Demo/First Note.md` with a heading and a short checklist, and read the new note back.
+## Where your notes go
 
-Open `MCP Demo/First Note.md` in Obsidian to verify it. The **obsidian-write-note** skill guides new notes. **obsidian-edit-note** guides targeted edits. Both skills are optional for tool use.
-
-The server provides `create_folder`, `list_folder`, `read_note`, and `write_note`. Omit `expected_revision` to create a note. For edits, pass the `revision` returned by `read_note` as `expected_revision`. If another MCP write changed the note in the meantime, the server returns a conflict and retains the current version. The revision check also detects edits saved in Obsidian before the check. Notes must be UTF-8 Markdown files of at most 1 MiB.
-
-## Where the data goes
-
-The server runs on the same machine as the MCP client and uses standard input and output. It does not host your vault or make network calls. A cloud AI client can send prompts and tool results, including note text, to its provider. Select a subfolder if you want to limit the notes the server can access. The server skips hidden files, symbolic links and non-Markdown files. Use a vault folder you control.
+The notes server runs on your computer, and the vault stays there. If your AI app uses a cloud model, the provider can receive note text the model reads. Choose a specific vault subfolder during setup if you only want to give the AI access to those notes.
 
 ## Build the ZIP from source
 
-Run `python3 package.py` to create `dist/obsidian-notes-mcp.zip` with both Claude skill imports included.
+Run `python3 package.py` to build `dist/obsidian-vault-bridge.zip`.

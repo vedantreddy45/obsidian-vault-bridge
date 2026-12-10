@@ -1,4 +1,4 @@
-"""Connect local AI clients to a folder of Obsidian notes."""
+"""Set up Obsidian Vault Bridge with a local client."""
 
 import argparse
 import json
