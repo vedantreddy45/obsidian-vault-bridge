@@ -13,8 +13,7 @@ import tomllib
 
 PACKAGE = Path(__file__).resolve().parent
 NAME = "obsidian-notes"
-LOCAL_CLIENTS = ("codex", "claude", "claude-code", "gemini", "copilot", "opencode")
-CLIENTS = (*LOCAL_CLIENTS, "chatgpt-desktop")
+CLIENTS = ("codex", "claude", "claude-code", "gemini", "copilot", "opencode")
 JSONC_COMMENTS = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/', re.DOTALL)
 JSONC_COMMAS = re.compile(r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])')
 
@@ -284,7 +283,7 @@ def main():
     vault_options.add_argument("--new-vault", type=Path, help="Create a new vault folder here.")
     parser.add_argument("--client", action="append", choices=(*CLIENTS, "all"),
                         help="Repeat to select multiple clients or use all. "
-                             "'chatgpt-desktop' and 'codex' configure the same local Codex server.")
+                             "'codex' covers ChatGPT in Codex mode, Codex desktop, CLI, and IDE.")
     args = parser.parse_args()
 
     try:
@@ -301,9 +300,8 @@ def main():
             vault = Path(location)
         selected = args.client
         if selected is None:
-            print("ChatGPT desktop app in Codex mode: chatgpt-desktop")
-            print("Codex desktop, CLI, and IDE (same setup): codex")
-            print(f"Other local clients: {', '.join(LOCAL_CLIENTS[1:])}")
+            print("codex — ChatGPT desktop in Codex mode, Codex desktop, CLI, and IDE")
+            print(f"Other local clients: {', '.join(CLIENTS[1:])}")
             prompt = "Clients, separated by spaces [all local clients]: "
             selected = input(prompt).lower().split() or ["all"]
         if not set(selected) <= {*CLIENTS, "all"}:
@@ -318,9 +316,7 @@ def main():
         parser.exit(1, f"Setup: {error or 'Supply a vault and clients, or run setup interactively.'}\n")
 
     failed = False
-    if "chatgpt-desktop" in selected:
-        selected.append("codex")
-    local_selected = [client for client in LOCAL_CLIENTS if client in selected or "all" in selected]
+    local_selected = [client for client in CLIENTS if client in selected or "all" in selected]
     for client in local_selected:
         print(f"Setting up {client}", flush=True)
         try:

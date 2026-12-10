@@ -19,15 +19,13 @@ python3 install.py --new-vault "/path/to/New Vault" --client codex --client gemi
 
 ## ChatGPT desktop and Codex
 
-Choose `chatgpt-desktop` for the installed ChatGPT app in Codex mode, or choose `codex` for Codex desktop, CLI, or the IDE extension. Both options write the same local configuration and install both writing skills. The Codex CLI is optional. [Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp)
+Choose `codex` once for the installed ChatGPT app in Codex mode, Codex desktop, the CLI, and the IDE extension. Setup writes the shared local configuration and installs both writing skills. The Codex CLI is optional. [Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp)
 
 ```sh
 python3 install.py --vault "/path/to/Existing Vault" --client codex
 ```
 
 In the desktop app, restart and look for `obsidian-notes` under **Settings → MCP servers**. Open a local Codex chat and type `/mcp` to confirm the connection. If you use the CLI, run `codex mcp list`.
-
-If you also see **ChatGPT Classic** or have a browser-installed ChatGPT shortcut, open the app with a **Codex** view to use your local vault. Installing the package makes the tools available in local Codex sessions. [ChatGPT desktop app comparison](https://help.openai.com/en/articles/20001276-moving-to-the-new-chatgpt-desktop-app)
 
 ## Other local clients
 
