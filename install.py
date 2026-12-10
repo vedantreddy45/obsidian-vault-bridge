@@ -89,21 +89,23 @@ def is_package_launch(command, args, entry):
         return False
 
 
-def install_json(path, entry):
+def install_json(path, entry, *, server_key="mcpServers"):
     path = path.resolve()
     try:
-        original = path.read_text(encoding="utf-8-sig")
+        original = path.read_bytes().decode("utf-8-sig")
     except FileNotFoundError:
-        settings = {}
-    else:
-        try:
-            settings = json.loads(original)
-        except ValueError:
-            raise ValueError(f"{path} is not valid JSON. Add this entry under mcpServers:\n"
-                             f"{json.dumps({NAME: entry}, indent=2)}") from None
-    if not isinstance(settings, dict) or not isinstance(settings.setdefault("mcpServers", {}), dict):
-        raise ValueError(f"{path} must contain a JSON object with an mcpServers object.")
-    servers = settings["mcpServers"]
+        original = "{}\n"
+    jsonc = path.suffix == ".jsonc"
+    source = plain_json(original) if jsonc else original
+    try:
+        settings = json.loads(source)
+    except ValueError:
+        raise ValueError(f"{path} is not valid {'JSONC' if jsonc else 'JSON'}. Add this entry under {server_key}:\n"
+                         f"{json.dumps({NAME: entry}, indent=2)}") from None
+    if not isinstance(settings, dict) or not isinstance(settings.get(server_key, {}), dict):
+        raise ValueError(f"{path} must contain a JSON object with a {server_key} object.")
+    has_servers = server_key in settings
+    servers = settings.setdefault(server_key, {})
     previous = servers.get(NAME)
     if NAME in servers:
         if not isinstance(previous, dict) or not is_package_launch(previous.get("command"), previous.get("args"), entry):
@@ -112,9 +114,24 @@ def install_json(path, entry):
         if previous == entry:
             print(f"  Server already configured in {path}")
             return
-    servers[NAME] = entry
-    data = (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    atomic_write(path, data)
+    if jsonc:
+        root = skip_json_space(source, 0)
+        if not has_servers:
+            updated = add_json_member(original, root, 0, server_key, {NAME: entry}, has_members=len(settings) > 1)
+        else:
+            start, _ = dict(json_members(source, root))[server_key]
+            if previous is None:
+                updated = add_json_member(original, start, 1, NAME, entry, has_members=bool(servers))
+            else:
+                first, last = dict(json_members(source, start))[NAME]
+                updated = original[:first] + json.dumps(entry, ensure_ascii=False) + original[last:]
+        servers[NAME] = entry
+        if json.loads(plain_json(updated)) != settings:
+            raise ValueError(f"Could not safely add {NAME} to {path}.")
+    else:
+        servers[NAME] = entry
+        updated = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+    atomic_write(path, updated.encode("utf-8"))
     print(f"  Configured {path}")
 
 
@@ -300,52 +317,62 @@ def existing_mcp_format(config):
         if config.suffix == ".toml":
             settings = tomllib.loads(config.read_text(encoding="utf-8"))
             return "toml" if isinstance(settings.get("mcp_servers"), dict) else None
-        if config.suffix == ".json":
-            settings = json.loads(config.read_text(encoding="utf-8-sig"))
+        if config.suffix in {".json", ".jsonc"}:
+            raw = config.read_text(encoding="utf-8-sig")
+            settings = json.loads(plain_json(raw) if config.suffix == ".jsonc" else raw)
             if isinstance(settings, dict) and isinstance(settings.get("mcpServers"), dict):
-                return "json"
+                return "mcpServers"
+            if (config.stem in {"mcp", ".mcp", "mcp-config"} and isinstance(settings, dict)
+                    and isinstance(settings.get("servers"), dict)):
+                return "servers"
     except (OSError, ValueError):
         return None
     return None
 
 
-def install_other(home, app, config, entry):
+def install_other(home, app, config, entry, *, interactive=False):
     if app in {"grok", "grok-cli", "grok-build", "grok-build-cli"} and config is None:
         root = path_setting("GROK_HOME", home / ".grok")
-        if not root.is_dir() and not shutil.which("grok"):
-            raise ValueError("Grok CLI was not found. Install Grok Build or supply its config with --other-config.")
-        install_toml(root / "config.toml", entry)
-        install_skills(root / "skills")
-        return
+        if root.is_dir() or shutil.which("grok"):
+            install_toml(root / "config.toml", entry)
+            install_skills(root / "skills")
+            return
 
     if config is None:
         bases = [path_setting("XDG_CONFIG_HOME", home / ".config"), home / "Library" / "Application Support"]
         if os.environ.get("APPDATA"):
             bases.append(Path(os.environ["APPDATA"]))
         folders = [home / f".{app}", *(base / app for base in bases)]
-        candidates = dict.fromkeys((folder / name).resolve() for folder in folders
-                                  for name in ("mcp.json", ".mcp.json", "mcp-config.json", "settings.json",
-                                               "config.json", "config.toml"))
+        filenames = ("mcp.json", "mcp.jsonc", ".mcp.json", "mcp-config.json", "mcp-config.jsonc", "settings.json",
+                     "settings.jsonc", "config.json", "config.jsonc", "config.toml")
+        candidates = dict.fromkeys((folder / name).resolve() for folder in folders for name in filenames)
         matches = [path for path in candidates if existing_mcp_format(path)]
-        if len(matches) != 1:
+        if len(matches) == 1:
+            config = matches[0]
+        else:
+            message = f"Enter the path to the MCP config file used by {app}."
             if matches:
-                raise ValueError("Found several MCP files. Rerun with --other-config and choose one:\n"
-                                 + "\n".join(str(path) for path in matches))
-            status = "Found the command on PATH, but" if shutil.which(app) else "Searched local app folders, but"
-            raise ValueError(f"{status} no supported MCP file was found for {app}. "
-                             "Use --other-config with the path to the app's existing MCP file.")
-        config = matches[0]
+                message += "\nPossible files:\n" + "\n".join(str(path) for path in matches)
+            if not interactive:
+                raise ValueError(message + "\nUse --other-config PATH.")
+            print(message)
+            location = input("MCP config path: ").strip()
+            if not location:
+                raise ValueError("Enter an existing MCP config file to set up this app.")
+            config = Path(location).expanduser()
 
     config_format = existing_mcp_format(config)
-    if config_format == "json":
+    if config_format == "mcpServers":
         install_json(config, entry)
+    elif config_format == "servers":
+        install_json(config, {**entry, "type": "stdio"}, server_key="servers")
     elif config_format == "toml":
         install_toml(config, entry)
     else:
-        raise ValueError(f"{config} needs an existing JSON mcpServers object or TOML mcp_servers table.")
+        raise ValueError(f"{config} needs a compatible MCP server section in JSON, JSONC, or TOML.")
 
 
-def install_client(client, vault, *, other_app=None, other_config=None):
+def install_client(client, vault, *, other_app=None, other_config=None, interactive=False):
     home = Path.home()
     entry = {"command": sys.executable, "args": [str(PACKAGE / "server.py"), str(vault)]}
     if client == "codex":
@@ -371,7 +398,7 @@ def install_client(client, vault, *, other_app=None, other_config=None):
         root = install_opencode(home, entry)
         install_skills(root / "skills")
     elif client == "other":
-        install_other(home, other_app, other_config, entry)
+        install_other(home, other_app, other_config, entry, interactive=interactive)
 
 
 def main():
@@ -427,14 +454,21 @@ def main():
     targets = {}
     choices = (*CLIENTS, *selected) if "all" in selected else selected
     for choice in choices:
-        if choice != "all":
-            targets.setdefault(CLIENTS.get(choice, choice), choice)
+        if choice == "all":
+            continue
+        if choice == "other" and other_config is None:
+            known_client = CLIENTS.get(other_app, other_app)
+            if known_client in CLIENTS.values():
+                targets.setdefault(known_client, other_app)
+                continue
+        targets.setdefault(CLIENTS.get(choice, choice), choice)
     for client, choice in targets.items():
         print(f"Setting up {choice}", flush=True)
         try:
-            install_client(client, vault, other_app=other_app, other_config=other_config)
-        except (OSError, ValueError) as error:
-            print(f"  {error}", file=sys.stderr)
+            install_client(client, vault, other_app=other_app, other_config=other_config,
+                           interactive=args.other_app is None and args.other_config is None)
+        except (OSError, ValueError, EOFError) as error:
+            print(f"  {error or 'Setup could not read the MCP config path.'}", file=sys.stderr)
             failed = True
     print("Restart the configured apps or start a new local session.")
     return int(failed)

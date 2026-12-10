@@ -26,6 +26,5 @@
 - GitHub Copilot in VS Code (`copilot-vscode`)
 - OpenCode Desktop (`opencode-desktop`)
 - OpenCode CLI (`opencode-cli`)
-- Grok CLI (choose `other`, then enter `grok`)
 
-For another local app, choose `other` and enter its command name. Setup looks for a compatible MCP file. To supply the path yourself, add `--client other --other-config "/path/to/mcp.json"` to the setup command.
+For another local app, choose `other` and enter its app or command name. Setup uses its known MCP location or searches for a compatible config. If it needs the exact location, enter the app’s MCP config file path when prompted.
