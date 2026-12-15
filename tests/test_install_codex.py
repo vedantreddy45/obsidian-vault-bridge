@@ -32,7 +32,7 @@ class DesktopInstallTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("Setting up "), 1)
         self.assertIn("Apps: chatgpt-desktop, codex-desktop, codex-cli,", result.stdout)
-        self.assertIn("opencode-desktop, opencode-cli, other", result.stdout)
+        self.assertIn("opencode-desktop, opencode-cli, grok-bot (manual), other", result.stdout)
         settings = tomllib.loads(self.config.read_text(encoding="utf-8"))
         self.assertEqual(list(settings["mcp_servers"]), ["obsidian-notes"])
 
