@@ -38,7 +38,8 @@ class OpenCodeInstallTest(unittest.TestCase):
                                  capture_output=True, text=True, check=True)
         tools = json.loads(process.stdout)["result"]["tools"]
         self.assertEqual({tool["name"] for tool in tools},
-                         {"create_folder", "list_folder", "read_note", "write_note"})
+                         {"create_folder", "list_folder", "read_note", "write_note",
+                          "list_vaults", "switch_vault", "create_vault"})
         self.assertEqual(len(list((self.root / "skills").glob("*/SKILL.md"))), 2)
 
     def test_v2_jsonc_preserves_other_servers_and_comments(self):

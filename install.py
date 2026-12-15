@@ -68,7 +68,10 @@ def is_package_launch(command, args, entry):
     if script == Path(entry["args"][0]):
         return True
     # Earlier installers saved an absolute Python command, script path, and vault path.
-    if (len(args) != 2 or not script.is_absolute() or script.name != "server.py"
+    if (len(args) < 2 or len(args) % 2
+            or any(flag not in {"--extra-vault", "--vaults-dir"} or not Path(path).is_absolute()
+                   for flag, path in zip(args[2::2], args[3::2]))
+            or not script.is_absolute() or script.name != "server.py"
             or not Path(args[1]).is_absolute() or not isinstance(command, str)
             or not Path(command).is_absolute()):
         return False
@@ -372,9 +375,9 @@ def install_other(home, app, config, entry, *, interactive=False):
         raise ValueError(f"{config} needs a compatible MCP server section in JSON, JSONC, or TOML.")
 
 
-def install_client(client, vault, *, other_app=None, other_config=None, interactive=False):
+def install_client(client, vault, *, options=(), other_app=None, other_config=None, interactive=False):
     home = Path.home()
-    entry = {"command": sys.executable, "args": [str(PACKAGE / "server.py"), str(vault)]}
+    entry = {"command": sys.executable, "args": [str(PACKAGE / "server.py"), str(vault), *options]}
     if client == "codex":
         install_skills(home / ".agents" / "skills")
         install_toml(path_setting("CODEX_HOME", home / ".codex") / "config.toml", entry)
@@ -406,6 +409,10 @@ def main():
     vault_options = parser.add_mutually_exclusive_group()
     vault_options.add_argument("--vault", type=Path, help="Existing vault or a folder inside it.")
     vault_options.add_argument("--new-vault", type=Path, help="Create a new vault folder here.")
+    parser.add_argument("--extra-vault", action="append", type=Path, default=[],
+                        help="Allow another existing vault or subfolder. Repeat as needed.")
+    parser.add_argument("--vaults-dir", type=Path,
+                        help="Allow vault creation and discovery of direct children containing .obsidian.")
     parser.add_argument("--client", action="append", choices=CLIENT_CHOICES,
                         help="Repeat to select multiple apps or use all for the listed integrations.")
     parser.add_argument("--other-app", help="App or command name to find when using --client other.")
@@ -424,6 +431,11 @@ def main():
             if not location:
                 raise ValueError("Enter a vault folder path.")
             vault = Path(location)
+            if not args.vaults_dir and not args.extra_vault:
+                parent = input("Allow creating vaults and accessing all direct child vaults with "
+                               ".obsidian under which folder? [Enter for single vault] ").strip()
+                if parent:
+                    args.vaults_dir = Path(parent)
         selected = args.client
         if selected is None:
             print(f"Apps: {', '.join((*CLIENTS, 'other'))}")
@@ -441,6 +453,17 @@ def main():
                     raise ValueError("Enter the app or command name using letters, numbers, spaces, or hyphens.")
         elif args.other_app or other_config:
             raise ValueError("Use --client other with --other-app or --other-config.")
+        options = []
+        for extra in args.extra_vault:
+            extra = extra.expanduser().resolve()
+            if not extra.is_dir():
+                raise ValueError(f"Extra vault does not exist: {extra}")
+            options.extend(["--extra-vault", str(extra)])
+        if args.vaults_dir:
+            parent = args.vaults_dir.expanduser().resolve()
+            if not parent.is_dir():
+                raise ValueError(f"Vaults directory does not exist: {parent}")
+            options.extend(["--vaults-dir", str(parent)])
         vault = vault.expanduser().resolve()
         if create:
             vault.mkdir(parents=True, exist_ok=False)
@@ -465,7 +488,7 @@ def main():
     for client, choice in targets.items():
         print(f"Setting up {choice}", flush=True)
         try:
-            install_client(client, vault, other_app=other_app, other_config=other_config,
+            install_client(client, vault, options=options, other_app=other_app, other_config=other_config,
                            interactive=args.other_app is None and args.other_config is None)
         except (OSError, ValueError, EOFError) as error:
             print(f"  {error or 'Setup could not read the MCP config path.'}", file=sys.stderr)

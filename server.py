@@ -182,6 +182,77 @@ class Vault:
             staged.unlink(missing_ok=True)
 
 
+class Vaults:
+    def __init__(self, default, extra=(), directory=None):
+        self.default = Vault(default)
+        self.active = self.default.root
+        self.configured = [self.active, *(Vault(path).root for path in extra)]
+        self.directory = Vault(directory).root if directory else None
+
+    @staticmethod
+    def check_root(path):
+        info = path.lstat()
+        check_link(info)
+        if not stat.S_ISDIR(info.st_mode) or path.resolve(strict=True) != path:
+            raise NoteError("Vault directory changed. Check the configured path.")
+
+    def available(self):
+        roots = dict.fromkeys(self.configured)
+        if self.directory:
+            self.check_root(self.directory)
+            for path in self.directory.iterdir():
+                try:
+                    check_component(path.name)
+                    self.check_root(path)
+                    self.check_root(path / ".obsidian")
+                except (NoteError, OSError):
+                    continue
+                roots[path] = None
+        return list(roots)
+
+    def list_vaults(self):
+        return {"active": str(self.active), "default": str(self.default.root),
+                "vaults": [{"name": path.name, "path": str(path)} for path in self.available()],
+                "creation_directory": str(self.directory) if self.directory else None}
+
+    def select(self, vault=None):
+        if vault is None and self.active in self.configured:
+            root = self.active
+        else:
+            key = str(self.active) if vault is None else vault
+            matches = [path for path in self.available()
+                       if str(path) == key or path.name.casefold() == key.casefold()]
+            if len(matches) > 1:
+                raise NoteError("Ambiguous vault name. Use the exact path from list_vaults.")
+            if not matches:
+                raise NoteError("Unknown vault. Use list_vaults or add it with install.py --extra-vault.")
+            root = matches[0]
+        self.check_root(root)
+        return Vault(root)
+
+    def switch_vault(self, vault):
+        self.active = self.select(vault).root
+        return {"active": str(self.active)}
+
+    def create_vault(self, name):
+        if not self.directory:
+            raise NoteError("Enable creation with install.py --vaults-dir.")
+        if "/" in name or name != name.strip():
+            raise NoteError("Use a single folder name.")
+        check_component(name)
+        if any(path.name.casefold() == name.casefold() for path in self.available()):
+            raise NoteError("A vault with this name already exists.")
+        root = self.directory / name
+        root.mkdir()
+        try:
+            (root / ".obsidian").mkdir()
+        except OSError:
+            root.rmdir()
+            raise
+        return {"vault": str(root), "active": str(self.active),
+                "next": "In Obsidian, choose Open folder as vault and select the new folder."}
+
+
 PATH = {"type": "string", "description": "A vault-relative path using forward slashes."}
 TOOLS = {
     "create_folder": ("Create a vault folder and any missing parents.", {"path": PATH}, ["path"]),
@@ -196,11 +267,23 @@ TOOLS = {
 }
 
 
+VAULT = {"type": "string", "description": "Vault name or exact path from list_vaults."}
+NOTE_TOOLS = frozenset(TOOLS)
+for _, properties, _ in TOOLS.values():
+    properties["vault"] = {**VAULT, "description": VAULT["description"] + " Omit for the active vault."}
+TOOLS.update({
+    "list_vaults": ("List allowed vaults, active vault and creation directory.", {}, []),
+    "switch_vault": ("Change the active vault for this MCP server process.", {"vault": VAULT}, ["vault"]),
+    "create_vault": ("Create a new vault in the configured directory. Leaves the active vault unchanged.",
+                     {"name": {"type": "string", "description": "Single folder name."}}, ["name"]),
+})
+
+
 def tools_list():
     return {"tools": [
         {"name": name, "description": description, "inputSchema": {
             "type": "object", "properties": properties, "required": required, "additionalProperties": False,
-        }, "annotations": {"readOnlyHint": name in {"list_folder", "read_note"}, "openWorldHint": False}}
+        }, "annotations": {"readOnlyHint": name in {"list_folder", "read_note", "list_vaults"}, "openWorldHint": False}}
         for name, (description, properties, required) in TOOLS.items()
     ]}
 
@@ -216,6 +299,9 @@ def call_tool(vault, params):
             or not all(isinstance(value, str) for value in arguments.values())):
         raise NoteError("Invalid tool arguments. Check the tool schema.")
     try:
+        if name in NOTE_TOOLS:
+            arguments = arguments.copy()
+            vault = vault.select(arguments.pop("vault", None))
         result = getattr(vault, name)(**arguments)
     except OSError as error:
         result = {"content": [{"type": "text", "text": error.strerror or type(error).__name__}], "isError": True}
@@ -265,7 +351,7 @@ def serve(vault):
                 reply(request_id, result={
                     "protocolVersion": version if version in PROTOCOLS else PROTOCOLS[0],
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "obsidian-notes", "version": "0.1.0"},
+                    "serverInfo": {"name": "obsidian-notes", "version": "0.2.0"},
                 })
             case "ping":
                 reply(request_id, result={})
@@ -283,8 +369,10 @@ def serve(vault):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("vault", help="The vault directory to expose.")
+    parser.add_argument("--extra-vault", action="append", default=[])
+    parser.add_argument("--vaults-dir")
     args = parser.parse_args()
     try:
-        serve(Vault(args.vault))
+        serve(Vaults(args.vault, args.extra_vault, args.vaults_dir))
     except (OSError, NoteError) as error:
         parser.exit(1, f"Obsidian MCP: {error}\n")
