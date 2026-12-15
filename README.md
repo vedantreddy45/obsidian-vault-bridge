@@ -6,12 +6,12 @@ Connect a local AI assistant to your Obsidian Markdown notes through the Model C
 
 ## Install
 
-1. Install Python 3.11 or later. The bridge uses the Python standard library.
+1. Install Python 3.11 or later. The bridge uses the Python standard library. Updating an existing Hermes YAML configuration may also require PyYAML.
 2. [Download the ZIP](https://github.com/vedantreddy45/obsidian-vault-bridge/raw/main/dist/obsidian-vault-bridge.zip) and extract it somewhere permanent. Your AI app launches `server.py` from this folder.
 3. Close the apps you want to configure. Open a terminal in the folder containing `install.py`. Run `python3 install.py` on macOS or Linux, or `py -3 install.py` on Windows.
 4. Choose `e` for an existing vault or subfolder, or `n` to create a new folder. Enter its path. This becomes the default vault.
 5. Press Enter at the parent folder prompt to keep access limited to that folder. To enable discovery and creation, enter a dedicated parent directory containing your vaults.
-6. Enter one or more [app names](#supported-apps) separated by spaces. **Pressing Enter at the app prompt configures all listed integrations.**
+6. Enter one or more [app names](#supported-apps) separated by spaces. **Pressing Enter at the app prompt configures all local integrations.**
 7. Reopen your app and ask “List my Obsidian vaults and tell me which one is active.”
 
 For a new vault, choose **Open folder as vault** in Obsidian and select the created folder. Switching vaults in chat changes where the bridge works. It leaves the Obsidian window alone.
@@ -111,11 +111,15 @@ The examples assume the named vaults are available. You can always start by aski
 | Claude Desktop | `claude-desktop` |
 | Claude Code CLI | `claude-cli` |
 | Gemini CLI | `gemini-cli` |
+| Hermes Agent | `hermes-agent` or `hermes` |
+| Kimi Code CLI | `kimi-code`, `kimicode` or `kimi` |
+| Grok Build CLI | `grok-cli` or `grok-build` |
+| Grok Bot (manual cloud setup) | `grok-bot` or `grokbot` |
 | GitHub Copilot CLI or VS Code | `copilot-cli`, `copilot-vscode` |
 | OpenCode Desktop or CLI | `opencode-desktop`, `opencode-cli` |
 | Another local MCP app | `other` |
 
-To configure multiple apps, repeat `--client`. Use `--client all` for all listed integrations except `other`. Apps sharing a configuration, such as Codex Desktop and Codex CLI, use the same vault settings.
+To configure multiple apps, repeat `--client`. Use `--client all` for all local integrations except `other`. Grok Bot requires explicit selection. Apps sharing a configuration, such as Codex Desktop and Codex CLI, use the same vault settings.
 
 ```sh
 python3 install.py --vault "$HOME/Obsidian/Main" --client codex-desktop --client claude-cli
@@ -123,12 +127,41 @@ python3 install.py --vault "$HOME/Obsidian/Main" --client codex-desktop --client
 
 The package includes `obsidian-write-note` and `obsidian-edit-note` skills. For Claude Desktop, optionally import both ZIP files from `claude-skills/` under **Customize → Skills**.
 
+### Hermes Agent, Kimi Code and Grok Build
+
+Run this command on the computer that has your vault. Keep only the clients you use.
+
+```sh
+python3 install.py --vault "$HOME/Obsidian/Main" --client hermes --client kimi-code --client grok-cli
+```
+
+Each local integration also installs both note skills in the client's `skills/` directory. Restart the client and ask “List my Obsidian vaults.”
+
+- **[Hermes Agent](https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp)** uses `~/.hermes/config.yaml` under `mcp_servers`. Set `HERMES_HOME` to target a different profile. Fresh setups use JSON syntax, which is valid YAML. To merge an existing non-JSON YAML file, run setup with a Python environment containing PyYAML (`python3 -m pip install PyYAML` in a virtual environment). Keep that environment available because the client uses its Python interpreter to launch the bridge.
+- **[Kimi Code](https://moonshotai.github.io/kimi-code/en/customization/mcp)** uses `~/.kimi-code/mcp.json` under `mcpServers`. Set `KIMI_CODE_HOME` to override the directory. For an older [Kimi CLI installation](https://moonshotai.github.io/kimi-cli/en/customization/mcp.html) using `~/.kimi`, run `KIMI_CODE_HOME="$HOME/.kimi" python3 install.py --client kimi-code --vault "$HOME/Obsidian/Main"`. Check the connection with `/mcp`.
+- **[Grok Build CLI](https://docs.grok.com/build/overview)** uses `~/.grok/config.toml` under `mcp_servers`. Set `GROK_HOME` to override the directory. Run `grok mcp list` to check registration.
+
+### Grok Bot cloud setup
+
+[Grok Bot runs stdio servers on its cloud computer](https://docs.grok.com/grok-bot/mcp). The server is available to every Bot on your account. Choose a folder you intend to share with those Bots. For a vault that stays on your computer, use Grok Build CLI instead.
+
+1. On the Bot's computer, make sure Python 3.11+, the extracted bridge and the intended vault folder are available. From the bridge directory, run the following command with a path on that computer.
+
+   ```sh
+   python3 install.py --client grok-bot --vault "$HOME/Obsidian/Shared"
+   ```
+
+2. Register the printed server name and stdio command in Grok Bot's MCP setup. Keep the bridge at the printed location.
+3. Ask Grok Bot to list the available vaults and confirm the shared folder is correct.
+
+This option prints registration instructions only. It does not register the server, upload notes or sync a desktop vault.
+
 ### Connect another local app
 
 Choose `other` during setup and enter the app or command name. The installer checks known locations and searches for a compatible configuration. To select an app or an existing config directly, use one of these commands.
 
 ```sh
-python3 install.py --vault "$HOME/Obsidian/Main" --client other --other-app grok-cli
+python3 install.py --vault "$HOME/Obsidian/Main" --client other --other-app example-cli
 python3 install.py --vault "$HOME/Obsidian/Main" --client other --other-config "$HOME/.example/mcp.json"
 ```
 

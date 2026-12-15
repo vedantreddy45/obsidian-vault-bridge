@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
+import shlex
 import stat
 import sys
 import tempfile
@@ -22,12 +22,22 @@ CLIENTS = {
     "claude-desktop": "claude",
     "claude-cli": "claude-code",
     "gemini-cli": "gemini",
+    "hermes-agent": "hermes",
+    "kimi-code": "kimi",
+    "grok-cli": "grok",
     "copilot-cli": "copilot",
     "copilot-vscode": "copilot",
     "opencode-desktop": "opencode",
     "opencode-cli": "opencode",
 }
-CLIENT_CHOICES = tuple(dict.fromkeys((*CLIENTS, *CLIENTS.values(), "other", "all")))
+ALIASES = {"kimicode": "kimi", "kimi-code-cli": "kimi", "grok-build": "grok",
+           "grok-build-cli": "grok", "grok-bot": "grok-bot", "grokbot": "grok-bot"}
+CLIENT_CHOICES = tuple(dict.fromkeys((*CLIENTS, *CLIENTS.values(), *ALIASES, "other", "all")))
+
+
+def client_name(name):
+    return CLIENTS.get(name, ALIASES.get(name, name))
+
 JSONC_COMMENTS = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/', re.DOTALL)
 JSONC_COMMAS = re.compile(r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])')
 PYTHON_COMMAND = re.compile(r"python(?:\d+(?:\.\d+)*)?w?(?:\.exe)?", re.IGNORECASE)
@@ -334,13 +344,6 @@ def existing_mcp_format(config):
 
 
 def install_other(home, app, config, entry, *, interactive=False):
-    if app in {"grok", "grok-cli", "grok-build", "grok-build-cli"} and config is None:
-        root = path_setting("GROK_HOME", home / ".grok")
-        if root.is_dir() or shutil.which("grok"):
-            install_toml(root / "config.toml", entry)
-            install_skills(root / "skills")
-            return
-
     if config is None:
         bases = [path_setting("XDG_CONFIG_HOME", home / ".config"), home / "Library" / "Application Support"]
         if os.environ.get("APPDATA"):
@@ -375,6 +378,89 @@ def install_other(home, app, config, entry, *, interactive=False):
         raise ValueError(f"{config} needs a compatible MCP server section in JSON, JSONC, or TOML.")
 
 
+def install_hermes(path, entry):
+    """Use JSON-compatible YAML for new configs. Preserve existing YAML outside our entry."""
+    path = path.resolve()
+    original = path.read_bytes().decode("utf-8-sig") if path.exists() else ""
+    if not original.strip():
+        atomic_write(path, (json.dumps({"mcp_servers": {NAME: entry}}, indent=2) + "\n").encode())
+        print(f"  Configured {path}")
+        return
+    try:
+        json.loads(original)
+    except ValueError:
+        pass
+    else:
+        install_json(path, entry, server_key="mcp_servers")
+        return
+
+    try:
+        import yaml
+    except ImportError:
+        raise ValueError("Editing existing Hermes YAML requires PyYAML. Run the installer "
+                         "with a Python environment containing PyYAML.") from None
+
+    def mapping_node(node, key):
+        if not isinstance(node, yaml.MappingNode):
+            raise ValueError(f"Expected a YAML mapping in {path}.")
+        matches = [value for field, value in node.value if field.value == key]
+        if len(matches) > 1:
+            raise ValueError(f"Duplicate {key} in {path}.")
+        return matches[0] if matches else None
+
+    def insert(node, key, value):
+        data = json.dumps(value, ensure_ascii=False)
+        if node.flow_style:
+            pos = node.start_mark.index + 1
+            field = f'"{key}": {data}' + (", " if node.value else "")
+        else:
+            pos = node.start_mark.index
+            field = f"{key}: {data}\n" + " " * node.start_mark.column
+        return original[:pos] + field + original[pos:]
+
+    try:
+        if any(isinstance(token, yaml.tokens.AliasToken) for token in yaml.scan(original)):
+            raise ValueError(f"Cannot safely edit shared YAML aliases in {path}.")
+        root = yaml.compose(original, Loader=yaml.SafeLoader)
+        settings = yaml.safe_load(original)
+        if root is None:
+            updated = original + "\nmcp_servers: " + json.dumps({NAME: entry}) + "\n"
+            settings = {"mcp_servers": {NAME: entry}}
+        else:
+            section = mapping_node(root, "mcp_servers")
+            servers = settings.setdefault("mcp_servers", {})
+            if section and servers is None:
+                data = json.dumps({NAME: entry}, ensure_ascii=False)
+                updated = original[:section.start_mark.index] + " " + data + original[section.end_mark.index:]
+                settings["mcp_servers"] = {NAME: entry}
+            elif not isinstance(servers, dict):
+                raise ValueError(f"Expected an mcp_servers mapping in {path}.")
+            else:
+                node = mapping_node(section, NAME) if section else None
+                if NAME in servers:
+                    old = servers[NAME]
+                    if (node is None or not isinstance(old, dict)
+                            or not is_package_launch(old.get("command"), old.get("args"), entry)):
+                        raise ValueError(f"{path} already has a different {NAME} server.")
+                    entry = {**old, **entry}
+                    if old == entry:
+                        print(f"  Server already configured in {path}")
+                        return
+                    updated = (original[:node.start_mark.index] + json.dumps(entry, ensure_ascii=False)
+                               + "\n" + " " * node.end_mark.column + original[node.end_mark.index:])
+                elif section:
+                    updated = insert(section, NAME, entry)
+                else:
+                    updated = insert(root, "mcp_servers", {NAME: entry})
+                servers[NAME] = entry
+        if yaml.safe_load(updated) != settings:
+            raise ValueError(f"Could not safely update {path}.")
+    except (yaml.YAMLError, TypeError, RecursionError):
+        raise ValueError(f"Could not safely parse Hermes YAML in {path}.") from None
+    atomic_write(path, updated.encode("utf-8"))
+    print(f"  Configured {path}")
+
+
 def install_client(client, vault, *, options=(), other_app=None, other_config=None, interactive=False):
     home = Path.home()
     entry = {"command": sys.executable, "args": [str(PACKAGE / "server.py"), str(vault), *options]}
@@ -393,6 +479,23 @@ def install_client(client, vault, *, options=(), other_app=None, other_config=No
         root = path_setting("GEMINI_CLI_HOME", home) / ".gemini"
         install_json(root / "settings.json", entry)
         install_skills(root / "skills")
+    elif client == "hermes":
+        root = path_setting("HERMES_HOME", home / ".hermes")
+        install_hermes(root / "config.yaml", entry)
+        install_skills(root / "skills")
+    elif client == "kimi":
+        root = path_setting("KIMI_CODE_HOME", home / ".kimi-code")
+        install_json(root / "mcp.json", entry)
+        install_skills(root / "skills")
+    elif client == "grok":
+        root = path_setting("GROK_HOME", home / ".grok")
+        install_toml(root / "config.toml", entry)
+        install_skills(root / "skills")
+    elif client == "grok-bot":
+        print("  Manual setup only. Grok Bot runs stdio on its cloud computer, shared across "
+              "your Bots. Use paths on that computer. Nothing was uploaded or registered.")
+        print(f"  Server name: {NAME}")
+        print("  Stdio command:", shlex.join([entry["command"], *entry["args"]]))
     elif client == "copilot":
         root = path_setting("COPILOT_HOME", home / ".copilot")
         install_json(root / "mcp-config.json", {**entry, "type": "stdio", "tools": ["*"]})
@@ -438,8 +541,8 @@ def main():
                     args.vaults_dir = Path(parent)
         selected = args.client
         if selected is None:
-            print(f"Apps: {', '.join((*CLIENTS, 'other'))}")
-            prompt = "Enter app names separated by spaces [all listed apps]: "
+            print(f"Apps: {', '.join((*CLIENTS, 'grok-bot (manual)', 'other'))}")
+            prompt = "Enter app names separated by spaces [all local integrations]: "
             selected = input(prompt).lower().split() or ["all"]
         if not set(selected) <= set(CLIENT_CHOICES):
             raise ValueError(f"Choose from {', '.join((*CLIENTS, 'other', 'all'))}.")
@@ -480,11 +583,11 @@ def main():
         if choice == "all":
             continue
         if choice == "other" and other_config is None:
-            known_client = CLIENTS.get(other_app, other_app)
-            if known_client in CLIENTS.values():
+            known_client = client_name(other_app)
+            if known_client in CLIENTS.values() or known_client == "grok-bot":
                 targets.setdefault(known_client, other_app)
                 continue
-        targets.setdefault(CLIENTS.get(choice, choice), choice)
+        targets.setdefault(client_name(choice), choice)
     for client, choice in targets.items():
         print(f"Setting up {choice}", flush=True)
         try:
@@ -493,7 +596,8 @@ def main():
         except (OSError, ValueError, EOFError) as error:
             print(f"  {error or 'Setup could not read the MCP config path.'}", file=sys.stderr)
             failed = True
-    print("Restart the configured apps or start a new local session.")
+    if set(targets) - {"grok-bot"}:
+        print("Restart the configured apps or start a new local session.")
     return int(failed)
 
 
