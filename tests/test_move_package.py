@@ -26,7 +26,8 @@ class MovePackageTest(unittest.TestCase):
                     "CLAUDE_CONFIG_DIR": str(home / ".claude"), "GEMINI_CLI_HOME": str(home),
                     "COPILOT_HOME": str(home / ".copilot"), "XDG_CONFIG_HOME": str(home / ".config"),
                     "APPDATA": str(home / "AppData" / "Roaming")}
-        self.env.pop("OPENCODE_CONFIG", None)
+        for key in ("OPENCODE_CONFIG", "KIMI_CODE_HOME", "GROK_HOME", "HERMES_HOME"):
+            self.env.pop(key, None)
         desktop_root = home / ".config"
         if sys.platform == "darwin":
             desktop_root = home / "Library" / "Application Support"
